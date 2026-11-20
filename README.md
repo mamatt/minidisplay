@@ -84,8 +84,14 @@ echo "C" > /dev/ttyACM0
 ## Firmware
 
 Projet PlatformIO (platform `gd32v`, board `sipeed-longan-nano`,
-framework `gd32vf103-sdk`) — même outillage que le projet `LnLcdProc`,
-dont les libs `lcd`, `usbcdc`, `systick` sont réutilisées.
+framework `gd32vf103-sdk`). Le projet est **autonome** : les libs
+`lcd`, `usbcdc`, `systick` (`lib/`) et les headers (`include/`) sont
+copiés dans le repo.
+
+> **Crédit** : ces libs et `src/system_gd32vf103.c` sont empruntés au
+> projet **LnLcdProc** (USB CDC ACM + driver ST7735S pour la même
+> puce) ; seul le firmware applicatif (`src/main.c`, `src/icons.h`) et
+> l'hôte sont spécifiques à ce projet.
 
 ```sh
 export PATH=$HOME/.platformio/penv/bin:$PATH

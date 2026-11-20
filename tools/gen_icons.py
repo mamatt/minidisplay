@@ -33,117 +33,12 @@ def fill_rect(img, x0, y0, x1, y1, c):
             set_px(img, x, y, c)
 
 
-def round_rect(img, x0, y0, x1, y1, r, c):
-    fill_rect(img, x0 + r, y0, x1 - r, y1, c)
-    fill_rect(img, x0, y0 + r, x1, y1 - r, c)
-    fill_rect(img, x0 + r, y0, x1 - r, y0 + r - 1, c)
-    fill_rect(img, x0 + r, y1 - r + 1, x1 - r, y1, c)
-    # coins
-    for (cx, cy) in ((x0 + r, y0 + r), (x1 - r, y0 + r), (x0 + r, y1 - r), (x1 - r, y1 - r)):
-        for y in range(cy - r, cy + r + 1):
-            for x in range(cx - r, cx + r + 1):
-                dx, dy = x - cx, y - cy
-                if dx * dx + dy * dy <= r * r:
-                    set_px(img, x, y, c)
-
-
 def disk(img, cx, cy, r, c):
     for y in range(H):
         for x in range(W):
             dx, dy = x - cx, y - cy
             if dx * dx + dy * dy <= r * r:
                 set_px(img, x, y, c)
-
-
-def circle_ring(img, cx, cy, r, c):
-    for y in range(H):
-        for x in range(W):
-            dx, dy = x - cx, y - cy
-            d2 = dx * dx + dy * dy
-            if (r - 1) * (r - 1) < d2 <= r * r + (r // 2):
-                set_px(img, x, y, c)
-
-
-def draw_glyph(img, glyph, ox, oy, scale, c):
-    """glyph: liste de 7 lignes de 5 chars '1'/'0'."""
-    for gy, row in enumerate(glyph):
-        for gx, ch in enumerate(row):
-            if ch == '1':
-                for dy in range(scale):
-                    for dx in range(scale):
-                        set_px(img, ox + gx * scale + dx, oy + gy * scale + dy, c)
-
-
-# ---------- glyphes 5x7 ----------
-GLYPH_T = [
-    "11111",
-    "00100",
-    "00100",
-    "00100",
-    "00100",
-    "00100",
-    "00100",
-]
-GLYPH_M = [
-    "10001",
-    "11011",
-    "10101",
-    "10101",
-    "10001",
-    "10001",
-    "10001",
-]
-GLYPH_R = [
-    "11110",
-    "10001",
-    "10001",
-    "11110",
-    "10100",
-    "10010",
-    "10001",
-]
-GLYPH_PHONE = [
-    "01110",
-    "10001",
-    "10000",
-    "01000",
-    "00100",
-    "00010",
-    "01110",
-]
-
-
-def icon_tchap():
-    img = new_icon()
-    disk(img, 15, 15, 15, 1)                    # cercle bleu marine (idx 1)
-    disk(img, 15, 15, 12, 2)                    # fond blanc (idx 2)
-    draw_glyph(img, GLYPH_T, 8, 5, 3, 3)        # T rouge (idx 3)
-    return img
-
-
-def icon_whatsapp():
-    img = new_icon()
-    disk(img, 15, 15, 15, 1)                    # disque vert (idx 1)
-    round_rect(img, 6, 6, 25, 21, 5, 2)         # bulle blanche
-    fill_rect(img, 7, 21, 9, 23, 2)             # queue de la bulle
-    set_px(img, 7, 24, 2)
-    draw_glyph(img, GLYPH_PHONE, 11, 8, 2, 1)   # combiné vert
-    return img
-
-
-def icon_rocket():
-    img = new_icon()
-    round_rect(img, 0, 0, 31, 31, 8, 1)         # fond orange
-    draw_glyph(img, GLYPH_R, 8, 4, 4, 2)        # R blanc
-    return img
-
-
-def icon_signal():
-    img = new_icon()
-    round_rect(img, 0, 0, 31, 31, 8, 1)         # fond bleu (idx 1)
-    round_rect(img, 6, 6, 25, 21, 4, 2)         # bulle blanche (idx 2)
-    fill_rect(img, 7, 21, 9, 23, 2)             # queue de la bulle
-    return img
 
 
 def icon_generic():
@@ -197,14 +92,11 @@ def load_img_blocks(path):
 
 if __name__ == "__main__":
     import sys
-    # NB : "rainbow" et "phone" ne sont plus générées ici — elles proviennent
-    # d'images (tools/img2icon.py, blocs marqués dans src/icons.h) et sont
-    # préservées automatiquement par ce script.
+    # NB : toutes les icônes de services (tchap, rainbow, whatsapp, rocket,
+    # signal) + le téléphone proviennent d'images dans src/icon/ (converties
+    # par tools/img2icon.py, voir tools/build_icons.sh). Seules la cloche
+    # (generic) et la croix (plus) restent procédurales ici.
     icons = {
-        "tchap": (icon_tchap(), (0x001F, 0xFFFF, 0xF800)),      # marine, blanc, rouge
-        "whatsapp": (icon_whatsapp(), (0x0770, 0xFFFF)),
-        "rocket": (icon_rocket(), (0xFC07, 0xFFFF)),
-        "signal": (icon_signal(), (0x3F7E, 0xFFFF)),            # bleu Signal, bulle blanche
         "generic": (icon_generic(), (0xFFE0,)),                 # cloche jaune
         "plus": (icon_plus(), (0xFFFF,)),                       # croix blanche
     }

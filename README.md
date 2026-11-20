@@ -276,10 +276,10 @@ WantedBy=graphical-session.target
   insensible à la casse, correspondance dans le nom d'app ou le titre).
 - **Nouveau service Ferdium** : l'ajouter dans `SERVICES`
   (`host/ferdium_display.py`) + une ligne dans `svc[]` (`src/main.c`,
-  avec `icon_<name>` + `icon_<name>_pal`) + une icône
-  (`tools/img2icon.py` depuis le logo, ou `tools/gen_icons.py` en
-  version procédurale). Sinon il est compté automatiquement dans le
-  slot « + ».
+  avec `icon_<name>` + `icon_<name>_pal`) + une icône : déposer le logo
+  en `src/icon/<name>.png` puis régénérer avec `sh tools/build_icons.sh`
+  (ou `tools/img2icon.py` directement, voir ci-dessous). Sinon il est
+  compté automatiquement dans le slot « + ».
 
 ### Générer une icône à partir d'une image
 
@@ -310,11 +310,18 @@ Le script écrit directement dans `src/icons.h` (idempotent) :
 `icon_<name>[1024]` + `icon_<name>_pal[256]`, dans un bloc marqué
 `>>> icon_<name> (généré par tools/img2icon.py)`.
 
+**Sources des icônes : `src/icon/`.** Les 6 icônes image (tchap,
+whatsapp, rocket, signal, rainbow, phone) ont leur source PNG dans
+`src/icon/`. **`sh tools/build_icons.sh` est le seul moyen de
+régénérer `src/icons.h`** : il écrit d'abord la base procédurale
+(cloche générique + croix, `tools/gen_icons.py`) puis convertit chaque
+PNG de `src/icon/` (`signal` en `--no-bg`, les autres par transparence
+alpha). Le script est idempotent — relancer ne change rien tant que les
+sources ne bougent pas. Pour changer une icône : remplacer le PNG dans
+`src/icon/`, relancer le script, puis build + flash.
+
 2. **Rien à coller** : la palette est embarquée, `src/main.c` n'a pas
-   à changer (sauf nouveau service → ligne dans `svc[]`). Si une icône
-   procédurale du même nom existait dans `tools/gen_icons.py`, elle est
-   automatiquement remplacée : `gen_icons.py` préserve les blocs image
-   et ne recrée pas la version procédurale (aucun doublon possible).
+   à changer (sauf nouveau service → ligne dans `svc[]`).
 3. **Build + flash** :
    ```sh
    pio run && pio run -t upload   # en mode DFU (voir plus haut)
@@ -322,9 +329,9 @@ Le script écrit directement dans `src/icons.h` (idempotent) :
 
 Les icônes **Tchap, openRainbow, WhatsApp, Rocket.Chat, Signal** et le
 **téléphone** (alerte appel) proviennent de logos/images officiels
-convertis ainsi (sources dans `tools/icons_src/`) ; les sources web sont
-à retrouver dans `/tmp/opencode/logos/` si besoin. La cloche (générique)
-et la croix (+) restent procédurales (`tools/gen_icons.py`).
+convertis par `img2icon.py` ; leurs sources sont définitivement dans
+`src/icon/`. La cloche (générique) et la croix (+) restent les seules
+icônes procédurales (`tools/gen_icons.py`).
 
 > Le **téléphone** et le **logo Rainbow** de l'alerte appel sont
 > des images (pas procédurales) : le vrai logo openRainbow

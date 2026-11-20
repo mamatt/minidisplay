@@ -18,8 +18,15 @@ Envoie sur /dev/ttyACM0 (USB CDC de la carte Longan Nano) :
   G <count>             génériques (autres apps)
   P <count>             autres services Ferdium
   A <service>           service actif (zéro)
+  R <0|1>               alerte appel openRainbow (grande icône + téléphone
+                          + LED rouge clignotante)
   C                     remet tout à zéro
 """
+
+# Marqueurs du body des notifications forgees par la recette
+# openRainbow (Ferdium) quand un appel sonne (voir webview.js).
+CALL_START_PREFIX = "APPEL: "
+CALL_END_PREFIX = "APPEL FINI"
 
 import os
 import re
@@ -181,10 +188,11 @@ class DbusMonitor:
                     s = m.group(1)
                     s = s.replace('\\"', '"').replace("\\\\", "\\")
                     strings.append(s)
-                    if len(strings) == 3:  # app_name, app_icon, summary
+                    if len(strings) == 4:  # app_name, app_icon, summary, body
                         capturing = False
-                        app_name, _icon, summary = strings
-                        GLib.idle_add(self.on_notify, app_name, summary, dest)
+                        app_name, _icon, summary, body = strings
+                        GLib.idle_add(self.on_notify,
+                                       app_name, summary, body, dest)
 
 
 class App:
@@ -200,6 +208,8 @@ class App:
         self.sent_gen = 0
         self.active = None          # service fixe focusé (ou None)
         self.active_name = None     # nom brut de l'onglet focusé (ex "Gmail")
+        self.rainbow_call = False   # alerte appel Rainbow active ?
+        self.sent_call = False      # dernier état R envoyé à la carte
         self.send_timer = None
         self.running = True
         self.filters = self._load_filters()
@@ -242,7 +252,7 @@ class App:
             print(f"[dbus] propriétaire notifs : {self.notif_owner}", flush=True)
 
     # ---------- notifications GNOME ----------
-    def on_notify(self, app_name, summary, dest):
+    def on_notify(self, app_name, summary, body, dest):
         if self.notif_owner and dest != self.notif_owner:
             return  # relais interne du shell, pas l'appel d'origine
         if self.is_filtered(app_name, summary):
@@ -255,6 +265,16 @@ class App:
             if not m:
                 return  # autre type de notification Ferdium (relance, erreur…)
             name = m.group(1).strip()
+            # --- notifications forgées par la recette openRainbow :
+            #     alerte appel Rainbow (ne compte pas comme non-lu)
+            if name.lower() == "openrainbow":
+                if body.startswith(CALL_START_PREFIX):
+                    caller = body[len(CALL_START_PREFIX):].strip()
+                    self.set_call_alert(True, caller)
+                    return
+                if body.startswith(CALL_END_PREFIX):
+                    self.set_call_alert(False, "fin d'appel")
+                    return
             # l'onglet de ce service est focusé : l'utilisateur le lit,
             # ce n'est pas un non-lu → on ne compte pas
             if self.active_name and \
@@ -278,6 +298,17 @@ class App:
             print(f"[notif] générique {app_name} → "
                   f"total {sum(self.generic.values())}", flush=True)
         self.schedule_send()
+
+    # ---------- alerte appel Rainbow ----------
+    def set_call_alert(self, active, reason=""):
+        """Mette à jour l'état d'alerte appel et pousse R <0|1> à la carte."""
+        if active == self.rainbow_call:
+            return
+        self.rainbow_call = active
+        self.serial.send("R 1" if active else "R 0")
+        self.sent_call = active
+        print(f"[appel] openRainbow alerte {'ON' if active else 'OFF'}"
+              + (f" ({reason})" if reason else ""), flush=True)
 
     # ---------- fenêtre focus (service actif → zéro) ----------
     def poll_title(self):
@@ -311,6 +342,11 @@ class App:
                                   flush=True)
                             self.serial.send(f"A {svc}")
                             self.counts[svc] = 0
+                            # focus openRainbow : l'utilisateur voit l'appel
+                            # → on lève l'alerte (au cas où la fin d'appel
+                            # n'aurait pas été détectée)
+                            if svc == "openRainbow" and self.rainbow_call:
+                                self.set_call_alert(False, "focus openRainbow")
                             self.schedule_send()
                         elif self.other > 0:
                             # autre service Ferdium (Gmail, …) : on l'a lu
@@ -392,6 +428,8 @@ class App:
         self.sent_gen = gen_total
         self.serial.send(f"P {self.other}")
         self.sent_other = self.other
+        self.serial.send("R 1" if self.rainbow_call else "R 0")
+        self.sent_call = self.rainbow_call
 
     def _sync_card_delayed(self):
         self._sync_card()

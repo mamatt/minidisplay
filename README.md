@@ -25,6 +25,31 @@ Le **slot 5** est un slot spécial, son icône selon le contenu
 - **cloche** (jaune) pour toutes les autres apps non filtrées ;
 - compteur = somme des trois (plafonné à 99).
 
+## Alerte appel openRainbow
+
+Quand un **appel openRainbow sonne** (externe ou interne), l'écran
+passe en **mode alerte plein écran** : grand logo Rainbow (64x64) +
+« … » + **téléphone qui sonne** à droite, et la **LED rouge** (RGB
+PC13) **clignote en continu** (200 ms). Le téléphone **pulse blanc ↔
+gris** au même rythme, mais **seule sa zone est rafraîchie** (pas de
+flicker sur le logo). L'alerte reste active **jusqu'à la fin de
+l'appel** (réponse, refus, ou fin) — ou dès que tu **focalises** la
+fenêtre openRainbow (tu vois l'appel, l'alerte se lève).
+
+La détection est faite **dans la webview openRainbow** (recette
+Ferdium, `webview.js`) qui **forge une notification** à l'apparition /
+à la disparition du panneau d'appel : l'hôte intercepte ces notifs et
+pousse `R 1` / `R 0` à la carte.
+
+```
+sonnerie ─► webview.js forge notify-send "APPEL: <numéro>"
+              ─► hôte détecte le préfixe ─► R 1 ─► écran alerte + LED rouge
+fin d'appel (ou focus openRainbow) ─► "APPEL FINI" / focus ─► R 0 ─► écran normal
+```
+
+> **À faire après un changement de `webview.js`** : **redémarrer
+> Ferdium** (Ctrl+R ne ré-injecte pas le script de la recette).
+
 ## Fonctionnement
 
 ```
@@ -49,7 +74,9 @@ fenêtre focus (AT-SPI) ───────────────┴► host
   une app avec des non-lus génériques).
 - **LED verte** : 3 clignotements (200 ms) à l'arrivée d'une notif,
   reste allumée tant qu'il y a des non-lus, éteinte sinon.
-- **LED rouge** (RGB PC13) : toujours éteinte (réservée).
+- **LED rouge** (RGB PC13) : **clignotement continu (200 ms) pendant
+  l'alerte appel openRainbow**, éteinte sinon (le téléphone de l'alerte
+  pulse au même rythme).
 
 > Les compteurs repartent de zéro au démarrage du script hôte ou de la
 > carte (pas de persistance) : affichage « temps réel ».
@@ -65,7 +92,8 @@ Lignes terminées par `\n`, venant de l'hôte vers la carte :
 | `G <n>`           | compteur générique (autres apps)             |
 | `P <n>`           | compteur des autres services Ferdium         |
 | `A <service>`     | service actif : zéro (`Signal` accepté)      |
-| `C`               | remet tous les compteurs à zéro              |
+| `R <0\|1>`        | alerte appel openRainbow ON/OFF (plein écran + LED rouge) |
+| `C`               | remet tous les compteurs à zéro **et** lève l'alerte (`R 0`) |
 
 Services Ferdium reconnus (insensible à la casse) : `Tchap`,
 `openRainbow`, `WhatsApp`, `Rocket`. Tout autre service Ferdium
@@ -78,6 +106,8 @@ echo "S 2" > /dev/ttyACM0
 echo "G 3" > /dev/ttyACM0
 echo "P 1" > /dev/ttyACM0
 echo "A Tchap" > /dev/ttyACM0
+echo "R 1" > /dev/ttyACM0   # mode alerte appel (plein écran + LED rouge)
+echo "R 0" > /dev/ttyACM0   # fin d'alerte
 echo "C" > /dev/ttyACM0
 ```
 
@@ -149,6 +179,50 @@ Le script :
   (re)connexion il laisse ~0,4 s au CDC pour être prêt puis renvoie
   l'état **complet** (`C` + tous les compteurs) — un simple `C` envoyé
   trop tôt est perdu et l'affichage reste figé sur un vieux compteur.
+- **alerte appel openRainbow** : intercepte les notifications forgées
+  par la recette openRainbow (voir ci-dessous) — body
+  `APPEL: <numéro>` → `R 1`, `APPEL FINI` → `R 0`. Ces notifs **ne
+  comptent pas** comme non-lus. Focaliser l'onglet openRainbow lève
+  aussi l'alerte (filet de sécurité si la fin n'a pas été détectée).
+
+### Recette Ferdium : détection d'appel (openRainbow)
+
+La détection passe par la **webview openRainbow** (recette Ferdium
+`dev/openrainbow`, `~/.config/Ferdium/recipes/dev/openrainbow/webview.js`),
+pas par l'hôte : le contenu web de Chromium n'est **pas** exposé à
+AT-SPI, seul le DOM (dans la webview) peut voir le panneau d'appel.
+
+Le script :
+- conserve le **badge de non-lus** existant
+  (`span.conversation-cell__counter` → `Ferdi.setBadge`) ;
+- **détecte la sonnerie** via l'apparition du panneau d'appel :
+  `.extCallNotification` (panneau externe) **ou** `[id*="answerPhone"]`
+  (bouton Accepter, générique → couvre aussi les appels internes).
+  Ce panneau **apparaît au début de la sonnerie et disparaît à la fin**
+  (réponse / refus / fin) ;
+- lit le **numéro** appelant dans `.extCallNotif__origin`
+  (ou `.ringingSupervised-cell__name` en secours) ;
+- **forge une notification** `notify-send` à chaque transition :
+  - début : `notify-send -a Ferdium "Notification from openRainbow"
+    "APPEL: <numéro>"`
+  - fin : `notify-send -a Ferdium "Notification from openRainbow"
+    "APPEL FINI"`
+
+  Le préfixe `Notification from openRainbow` fait router la notif vers
+  l'hôte (comme une vraie notif Ferdium openRainbow). Ces notifs sont
+  **visibles dans la barre GNOME** (volontaire) mais **ne comptent pas**
+  comme non-lus côté hôte.
+- log dans `/tmp/opencode/rainbow_call.log` (APPEL DEBUT/FIN + résultat
+  `notify-send`).
+
+> **Rechargement** : Ctrl+R dans Ferdium **ne ré-injecte pas** le script
+> de la recette. Après un edit de `webview.js`, **redémarrer Ferdium**.
+
+> **Signal faux écarté** : `.ringingSupervised-cell__container` est
+> l'affichage persistant du « dernier appel » (présent en continu depuis
+> le 1er appel, même sans sonnerie) → inutilisable pour détecter la
+> sonnerie. Seul le panneau `.extCallNotification` / bouton Accepter
+> marque réellement le début/fin de sonnerie.
 
 ### Service systemd (user)
 
@@ -246,7 +320,16 @@ Le script écrit directement dans `src/icons.h` (idempotent) :
    pio run && pio run -t upload   # en mode DFU (voir plus haut)
    ```
 
-Les 5 icônes actuelles (Tchap, openRainbow, WhatsApp, Rocket.Chat,
-Signal) proviennent de logos officiels convertis ainsi ; les sources sont
+Les icônes **Tchap, openRainbow, WhatsApp, Rocket.Chat, Signal** et le
+**téléphone** (alerte appel) proviennent de logos/images officiels
+convertis ainsi (sources dans `tools/icons_src/`) ; les sources web sont
 à retrouver dans `/tmp/opencode/logos/` si besoin. La cloche (générique)
 et la croix (+) restent procédurales (`tools/gen_icons.py`).
+
+> Le **téléphone** et le **logo Rainbow** de l'alerte appel sont
+> des images (pas procédurales) : le vrai logo openRainbow
+> (`logo__rainbow.svg` de `web.openrainbow.com`, rendu 256 couleurs)
+> et un téléphone-sonnerie 32x32 **inversé en blanc** (noir → invisible
+> sur l'écran noir). Ils sont utilisés à la fois pour le slot openRainbow
+> (écran normal) et l'écran d'alerte (téléphone redimensionné 24x24 +
+> pulse d'atténuation, voir `src/main.c`).

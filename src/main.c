@@ -12,6 +12,9 @@
         P <count>             compteur des AUTRES services Ferdium
         A <service>           service actif (zéro le compteur,
                              "Signal" accepté aussi)
+        R <0|1>               alerte appel openRainbow : plein écran
+                              (icône Rainbow 2x + téléphone qui sonne
+                              + compteur) + LED rouge clignotante
         C                     remet tous les compteurs à zéro
 
     UI : fond noir, 5 colonnes de 32 px.
@@ -83,7 +86,20 @@ static volatile u8 cnt_signal = 0;
 static volatile u8 cnt_gen    = 0;
 static volatile u8 cnt_other  = 0;
 
+/* Alerte appel openRainbow : plein écran (grande icône + téléphone qui
+ * sonne) + LED rouge clignotante, jusqu'à R 0 (fin d'appel ou focus). */
+static volatile u8 call_alert = 0;
+/* phase du clignotement rouge (0 = LED/icône éteinte, 1 = allumée) ;
+   le téléphone de l'alerte est atténué quand red_state == 0 */
+static u8 red_state = 0;
+/* palette téléphone atténuée (gris foncé) pour le clignotement sans flicker */
+static u16 phone_pal_dim[256];
+static u8  phone_dim_init = 0;
+
 static volatile u8 dirty = 1;
+/* à re-éclater au prochain clignotement : seul le téléphone est rafraîchi
+   (zone limitée), pas tout l'écran → pas de flicker sur le Rainbow */
+static volatile u8 phone_dirty = 0;
 
 /*!
     \brief dessine une icône 32x32 (1 octet/pixel) avec sa palette 256 couleurs
@@ -176,11 +192,117 @@ static void draw_slot_special(void)
 }
 
 /*!
-    \brief redessine tout l'écran
+    \brief dessine une icône 32x32 à l'échelle s (s=2 → 64x64)
+    \note  écriture dans le vrai ordre raster (ligne par ligne) : pour chaque
+           ligne de sortie, on parcourt les colonnes source et on répète
+           s fois chaque pixel. Écrire un bloc s×s en pixels consécutifs
+           ferait « boucler » la ligne (fenêtre de largeur size, pas size×s).
+ */
+static void draw_icon_scaled(u16 x, u16 y, const u8 *bmp, const u16 *pal, u8 s)
+{
+    u16 size = (u16)(ICON_SIZE * s);
+    LCD_Address_Set(x, y, x + size - 1, y + size - 1);
+    for (u16 oy = 0; oy < size; oy++) {
+        u16 sy = (u16)(oy / s);
+        for (u16 sx = 0; sx < ICON_SIZE; sx++) {
+            u16 col = pal[bmp[(u16)(sy * ICON_SIZE + sx)]];
+            for (u8 k = 0; k < s; k++) {
+                LCD_WR_DATA(col);
+            }
+        }
+    }
+}
+
+/*!
+    \brief dessine une icône 32x32 à une taille arbitraire w×h (voisin le plus proche)
+ */
+static void draw_icon_size(u16 x, u16 y, const u8 *bmp, const u16 *pal, u16 w, u16 h)
+{
+    LCD_Address_Set(x, y, x + w - 1, y + h - 1);
+    for (u16 oy = 0; oy < h; oy++) {
+        u16 sy = (u16)((oy * ICON_SIZE) / h);
+        for (u16 ox = 0; ox < w; ox++) {
+            u16 sx = (u16)((ox * ICON_SIZE) / w);
+            LCD_WR_DATA(pal[bmp[sy * ICON_SIZE + sx]]);
+        }
+    }
+}
+
+static void draw_dot(u16 x, u16 y)
+{
+    LCD_Address_Set(x, y, x + 1, y + 1);
+    LCD_WR_DATA(0xFFFF);
+    LCD_WR_DATA(0xFFFF);
+    LCD_WR_DATA(0xFFFF);
+    LCD_WR_DATA(0xFFFF);
+}
+
+/* Alerte appel : logo Rainbow 2x (64x64) + « ... » + téléphone 24x24 centré
+ * dans l'espace restant à droite du logo + compteur openRainbow (16x32)
+ * à droite si > 0. 160 px = 64 (Rainbow) + espace (télé + points) + 32 (compteur) */
+#define ALERT_RAINBOW_W 64  /* largeur du logo Rainbow (2x) */
+#define ALERT_PHONE_W   24  /* taille du téléphone */
+
+static void alert_phone_pos(u16 *px, u16 *py)
+{
+    u16 right = (svc[1].count > 0) ? 128 : 160;
+    *px = ALERT_RAINBOW_W + (right - ALERT_RAINBOW_W - ALERT_PHONE_W) / 2;
+    *py = 8 + (64 - ALERT_PHONE_W) / 2;  /* centré verticalement sur le bloc 64 px */
+}
+
+/* dessine SEULEMENT le téléphone (zone limitée → pas de flicker sur le
+ * Rainbow) ; pleine luminosité quand la LED rouge est allumée, atténué sinon */
+static void draw_alert_phone(void)
+{
+    if (!phone_dim_init) {
+        for (int i = 0; i < 256; i++) {
+            u16 v = icon_phone_pal[i];
+            u16 r = ((v >> 11) & 0x1F) >> 2;
+            u16 g = ((v >> 5) & 0x3F) >> 2;
+            u16 b = (v & 0x1F) >> 2;
+            phone_pal_dim[i] = (u16)((r << 11) | (g << 5) | b);
+        }
+        phone_dim_init = 1;
+    }
+    u16 px, py;
+    alert_phone_pos(&px, &py);
+    draw_icon_size(px, py, icon_phone,
+                   red_state ? icon_phone_pal : phone_pal_dim,
+                   ALERT_PHONE_W, ALERT_PHONE_W);
+}
+
+static void ui_draw_call_alert(void)
+{
+    u16 phone_x, phone_y;
+    alert_phone_pos(&phone_x, &phone_y);
+
+    draw_icon_scaled(0, 8, icon_rainbow, icon_rainbow_pal, 2);
+    draw_alert_phone();
+
+    /* 3 points « ... » centrés dans l'interstice logo/téléphone */
+    u16 gap  = phone_x - ALERT_RAINBOW_W;
+    u16 span = 14;  /* 3 points 2x2 espacés de 6 px */
+    u16 dx   = ALERT_RAINBOW_W + (gap - span) / 2;
+    u16 dy   = 8 + (64 - 2) / 2;  /* centre vertical du bloc (y=39..40) */
+    for (u16 i = 0; i < 3; i++) {
+        draw_dot(dx + i * 6, dy);
+    }
+
+    if (svc[1].count > 0) {
+        draw_count(128, svc[1].count);  /* openRainbow = slot 1 */
+    }
+}
+
+/*!
+    \brief redessine tout l'écran (ou l'alerte appel si active)
  */
 static void ui_draw(void)
 {
     LCD_Clear(SCREEN_BG);
+    if (call_alert) {
+        ui_draw_call_alert();
+        return;
+    }
     for (u8 i = 0; i < MAX_SERVICES; i++) {
         draw_slot(i);
     }
@@ -225,6 +347,10 @@ static u8  blink_pending = 0;  /* clignotement à déclencher */
 static u8  blink_left    = 0;  /* phases allumées restantes */
 static u8  blink_on      = 0;  /* LED verte allumée en ce moment */
 static u16 blink_ms      = 0;  /* temps écoulé dans la phase courante */
+
+/* LED rouge : clignotement continu (200 ms) pendant l'alerte appel
+   (red_state déclaré en haut, partagé avec l'affichage de l'alerte) */
+static u16 red_ms    = 0;
 
 static void process_line(char *line)
 {
@@ -280,6 +406,14 @@ static void process_line(char *line)
             }
         }
     }
+    /* R <0|1> : alerte appel openRainbow (plein écran + LED rouge) */
+    else if (line[0] == 'R' || line[0] == 'r') {
+        int on;
+        if (1 == sscanf(line + 1, " %d", &on)) {
+            call_alert = (on != 0);
+            dirty = 1;
+        }
+    }
     /* C : tout remettre à zéro */
     else if (line[0] == 'C' || line[0] == 'c') {
         for (u8 j = 0; j < MAX_SERVICES; j++) {
@@ -289,6 +423,7 @@ static void process_line(char *line)
         cnt_signal = 0;
         cnt_gen = 0;
         cnt_other = 0;
+        call_alert = 0;
         dirty = 1;
     }
 
@@ -325,11 +460,13 @@ static void rx_feed(const u8 *data, u32 n)
 /* ------------------------------ LEDs ----------------------------- */
 /*
  * LED RGB (active basse, anode commune sur 3V3) :
- *    PC13 : Rouge   → (non utilisée, toujours éteinte)
+ *    PC13 : Rouge   → clignotement pendant l'alerte appel Rainbow
  *    PA1  : Vert    → non-lus > 0 ; 3 clignotements à l'arrivée
  *    PA2  : Bleu    → (réservé)
  * NB : la LED rouge power (DS1, GND→2K→3V3) n'est pas branchée sur la
  *     puce : indicateur d'alimentation, non contrôlable.
+ * PC13 (rouge RGB) : clignotement continu pendant l'alerte appel Rainbow,
+ *     éteinte sinon.
  */
 void led_init(void)
 {
@@ -379,6 +516,26 @@ static void leds_update(u16 dt_ms)
         green_on();
     } else {
         green_off();
+    }
+
+    /* LED rouge : clignotement 200 ms tant que l'alerte appel est active,
+       sinon éteinte */
+    if (call_alert) {
+        red_ms += dt_ms;
+        if (red_ms >= BLINK_HALF_MS) {
+            red_ms = 0;
+            red_state ^= 1;
+            if (red_state) {
+                red_on();
+            } else {
+                red_off();
+            }
+            phone_dirty = 1;  /* seul le téléphone est rafraîchi (pas tout l'écran) */
+        }
+    } else if (red_state) {
+        red_state = 0;
+        red_ms = 0;
+        red_off();
     }
 }
 
@@ -444,6 +601,10 @@ int main(void)
         if (dirty) {
             ui_draw();
             dirty = 0;
+            phone_dirty = 0;  /* le redraw complet inclut déjà le téléphone */
+        } else if (phone_dirty && call_alert) {
+            draw_alert_phone();  /* zone limitée : pas de flicker sur le Rainbow */
+            phone_dirty = 0;
         }
         leds_update(10);
         delay_1ms(10);

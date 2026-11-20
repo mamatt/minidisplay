@@ -121,14 +121,6 @@ def icon_tchap():
     return img
 
 
-def icon_rainbow():
-    img = new_icon()
-    circle_ring(img, 15, 15, 15, 1)             # anneau rouge
-    circle_ring(img, 15, 15, 10, 2)             # anneau orange
-    circle_ring(img, 15, 15, 5, 3)              # anneau bleu
-    return img
-
-
 def icon_whatsapp():
     img = new_icon()
     disk(img, 15, 15, 15, 1)                    # disque vert (idx 1)
@@ -205,9 +197,11 @@ def load_img_blocks(path):
 
 if __name__ == "__main__":
     import sys
+    # NB : "rainbow" et "phone" ne sont plus générées ici — elles proviennent
+    # d'images (tools/img2icon.py, blocs marqués dans src/icons.h) et sont
+    # préservées automatiquement par ce script.
     icons = {
         "tchap": (icon_tchap(), (0x001F, 0xFFFF, 0xF800)),      # marine, blanc, rouge
-        "rainbow": (icon_rainbow(), (0xF800, 0xFC00, 0x041F)),  # rouge, orange, bleu
         "whatsapp": (icon_whatsapp(), (0x0770, 0xFFFF)),
         "rocket": (icon_rocket(), (0xFC07, 0xFFFF)),
         "signal": (icon_signal(), (0x3F7E, 0xFFFF)),            # bleu Signal, bulle blanche

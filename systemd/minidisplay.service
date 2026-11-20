@@ -1,0 +1,15 @@
+[Unit]
+Description=MiniDisplay — notifications GNOME → carte Longan Nano
+After=graphical-session.target dbus.socket
+Wants=dbus.socket
+# arrêté quand la session graphique s'arrête (logout)
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /home/lecorre-m/Local/Applications/minidisplay/ferdium_display.py
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=graphical-session.target

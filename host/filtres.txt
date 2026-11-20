@@ -1,0 +1,20 @@
+# MiniDisplay — notifications à ignorer
+#
+# Une règle par ligne, insensible à la casse (minuscules/majuscules).
+# Une notification est ignorée si le NOM DE L'APPLICATION ou le TITRE
+# de la notification contient la règle.
+# Les lignes commençant par # sont des commentaires.
+#
+# Exemples :
+#   telegram        → ignore toutes les notifs dont l'app ou le titre
+#                     contient "telegram"
+#   mise à jour     → ignore les annonces de mises à jour
+
+# ---- mises à jour / firmwares ----
+update
+mise à jour
+mises à jour
+firmware
+packagekit
+unattended-upgrades
+snap

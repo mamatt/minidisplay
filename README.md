@@ -62,6 +62,11 @@ fenêtre focus (AT-SPI) ───────────────┴► host
   correspondant (Ferdium → son service, Signal → slot Signal,
   autres apps → slot cloche) — sauf si tu lis déjà ce service
   (voir « Non-lus » ci-dessous).
+- **Notifs transitoires ignorées** : les notifications portées du hint
+  D-Bus `transient` (messages d'information que GNOME fait disparaître
+  tout seul : Énergie/chargeur, batterie, …) **ne sont pas comptées** —
+  elles n'ont pas de fenêtre à focaliser pour être « lues » et finissaient
+  par s'accumuler en non-lus éternels.
 - **Filtre** : les notifications dont le nom d'app ou le titre contient
   un mot-clé de `host/filtres.txt` sont ignorées (mises à jour,
   firmwares, …) — fichier éditable, une règle par ligne.

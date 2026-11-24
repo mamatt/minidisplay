@@ -3,6 +3,8 @@
 
 Écoute :
   1. les notifications GNOME (dbus-monitor, org.freedesktop.Notifications/Notify)
+     - les notifs transitoires (hint D-Bus "transient", messages d'info que
+       GNOME fait disparaître seul : Énergie, …) ne sont pas comptées
      - Ferdium ("Notification from <Service>") → slots Tchap/openRainbow/
        WhatsApp/Rocket ; tout autre service Ferdium → slot spécial ("+")
      - Signal → slot spécial (icône Signal)
@@ -145,9 +147,10 @@ class DbusMonitor:
     """Écoute les appels Notify via un processus dbus-monitor."""
 
     STR_RE = re.compile(r'^string "((?:[^"\\]|\\.)*)"\s*$')
+    HINT_RE = re.compile(r'dict entry\(\s*string "([^"]+)"\s+variant\s+int32 (\d+)\s*\)')
 
     def __init__(self, on_notify):
-        self.on_notify = on_notify  # (app_name, summary)
+        self.on_notify = on_notify  # (app_name, summary, body, dest, hints)
         self._restart()
 
     def _restart(self):
@@ -161,10 +164,39 @@ class DbusMonitor:
         threading.Thread(target=self._read, daemon=True).start()
 
     DEST_RE = re.compile(r"destination=([^\s;]+)")
+    TRANSIENT_RE = re.compile(
+        r"^variant\s+(?:int32 (\d+)|byte (\d+)|boolean (\w+))\s*$")
+
+    @staticmethod
+    def _process_block(lines):
+        """Extraire (app_name, summary, body, transient) d'un bloc Notify.
+
+        transient : True/False si le hint "transient" est présent,
+        None sinon. Renvoie None si le bloc est incomplet."""
+        strings = []
+        for ln in lines:
+            m = DbusMonitor.STR_RE.match(ln)
+            if m:
+                s = m.group(1)
+                s = s.replace('\\"', '"').replace("\\\\", "\\")
+                strings.append(s)
+                if len(strings) == 4:  # app_name, app_icon, summary, body
+                    break
+        if len(strings) < 4:
+            return None
+        transient = None
+        for i, ln in enumerate(lines):
+            if ln == 'string "transient"' and i + 1 < len(lines):
+                m = DbusMonitor.TRANSIENT_RE.match(lines[i + 1])
+                if m:
+                    vals = [v for v in m.groups() if v is not None]
+                    transient = any(v in ("1", "true") for v in vals)
+                break
+        app_name, _icon, summary, body = strings
+        return app_name, summary, body, transient
 
     def _read(self):
-        strings = []
-        capturing = False
+        buf = None       # lignes du bloc Notify en cours (ou None)
         dest = None
         while True:
             try:
@@ -177,22 +209,30 @@ class DbusMonitor:
                 GLib.idle_add(self._restart)
                 break
             line = line.strip()
-            if line.startswith("method call") and "member=Notify" in line:
-                strings = []
-                capturing = True
+            is_notify = line.startswith("method call") \
+                and "member=Notify" in line
+            if is_notify:
+                if buf is not None:
+                    self._emit(buf, dest)   # bloc précédent terminé
+                buf = [line]
                 m = self.DEST_RE.search(line)
                 dest = m.group(1) if m else None
-            elif capturing:
-                m = self.STR_RE.match(line)
-                if m:
-                    s = m.group(1)
-                    s = s.replace('\\"', '"').replace("\\\\", "\\")
-                    strings.append(s)
-                    if len(strings) == 4:  # app_name, app_icon, summary, body
-                        capturing = False
-                        app_name, _icon, summary, body = strings
-                        GLib.idle_add(self.on_notify,
-                                       app_name, summary, body, dest)
+            elif buf is not None:
+                if line.startswith(("method call", "signal ",
+                                    "method return")):
+                    # autre message → le bloc Notify est terminé
+                    self._emit(buf, dest)
+                    buf, dest = None, None
+                    continue
+                buf.append(line)
+
+    def _emit(self, buf, dest):
+        parsed = self._process_block(buf)
+        if parsed is None:
+            return
+        app_name, summary, body, transient = parsed
+        GLib.idle_add(self.on_notify, app_name, summary, body, dest,
+                      bool(transient))
 
 
 class App:
@@ -252,9 +292,16 @@ class App:
             print(f"[dbus] propriétaire notifs : {self.notif_owner}", flush=True)
 
     # ---------- notifications GNOME ----------
-    def on_notify(self, app_name, summary, body, dest):
+    def on_notify(self, app_name, summary, body, dest, transient=False):
         if self.notif_owner and dest != self.notif_owner:
             return  # relais interne du shell, pas l'appel d'origine
+        if transient:
+            # notification transitoire (hint D-Bus "transient") : message
+            # d'information que GNOME fait disparaître tout seul (Énergie,
+            # chargeur, …) → ce n'est pas un non-lu, on ne compte pas.
+            print(f"[transient] non comptée : {app_name!r} — {summary!r}",
+                  flush=True)
+            return
         if self.is_filtered(app_name, summary):
             print(f"[filtre] ignorée : {app_name!r} — {summary!r}", flush=True)
             return
